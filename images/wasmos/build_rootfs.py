@@ -95,12 +95,38 @@ def ghcr_bearer_token(repo: str) -> str:
     raise RuntimeError(f"Failed acquiring {REGISTRY} pull token for {repo}: {last_err}")
 
 
-def fetch_pkg_blob(pkg_name: str, tag: str, cache_dir: pathlib.Path) -> pathlib.Path:
-    cache_dir.mkdir(parents=True, exist_ok=True)
-    repo = f"{PKG_ORG}/{pkg_name}"
+def fetch_manifest(repo: str, ref: str, tokens: list[str]) -> tuple[dict[str, object], str, str]:
     base = f"https://{REGISTRY}"
+    manifest_bytes: bytes | None = None
+    used_token = ""
+    last_err: Exception | None = None
+    for tok in tokens:
+        req = urllib.request.Request(
+            f"{base}/v2/{repo}/manifests/{ref}",
+            headers={
+                "Authorization": f"Bearer {tok}",
+                "Accept": "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                manifest_bytes = resp.read()
+            used_token = tok
+            break
+        except Exception as exc:
+            last_err = exc
+    if manifest_bytes is None:
+        raise RuntimeError(f"Failed pulling manifest {REGISTRY}/{repo} ({ref}): {last_err}")
+    actual_digest = f"sha256:{sha256_hex(manifest_bytes)}"
+    if ref.startswith("sha256:") and actual_digest != ref:
+        raise RuntimeError(
+            f"Manifest digest mismatch for {repo}@{ref}: got {actual_digest}"
+        )
+    return json.loads(manifest_bytes.decode("utf-8")), actual_digest, used_token
 
-    # Try authenticated first (if GHCR_TOKEN/GITHUB_TOKEN is set), then anonymous public pull.
+
+def acquire_pull_tokens(repo: str) -> list[str]:
+    base = f"https://{REGISTRY}"
     tokens: list[str] = []
     try:
         tokens.append(ghcr_bearer_token(repo))
@@ -114,34 +140,79 @@ def fetch_pkg_blob(pkg_name: str, tag: str, cache_dir: pathlib.Path) -> pathlib.
             tokens.append(anon_tok)
     except Exception:
         pass
+    return tokens
 
-    manifest = None
-    used_token = ""
-    last_err: Exception | None = None
-    for tok in tokens:
-        req = urllib.request.Request(
-            f"{base}/v2/{repo}/manifests/{tag}",
-            headers={
-                "Authorization": f"Bearer {tok}",
-                "Accept": "application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json",
-            },
+
+def verify_manifest_abi(repo: str, ref: str, manifest: dict[str, object], abi_major: int) -> None:
+    annotations = manifest.get("annotations")
+    raw_abi = annotations.get("org.wasmos.abi") if isinstance(annotations, dict) else None
+    if raw_abi is None:
+        if abi_major > 1:
+            raise RuntimeError(
+                f"ABI mismatch: {repo} ({ref}) is missing org.wasmos.abi annotation, expected ABI v{abi_major}"
+            )
+        return
+    if int(str(raw_abi).strip()) != abi_major:
+        raise RuntimeError(
+            f"ABI mismatch: {repo} ({ref}) declares org.wasmos.abi={raw_abi!r}, expected {abi_major}"
         )
-        try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                manifest = json.loads(resp.read().decode("utf-8"))
-            used_token = tok
-            break
-        except Exception as exc:
-            last_err = exc
-    if manifest is None:
-        raise RuntimeError(f"Failed pulling manifest {REGISTRY}/{repo}:{tag}: {last_err}")
 
-    layer = manifest["layers"][0]
+
+def fetch_index(abi_major: int) -> dict[str, dict[str, object]]:
+    repo = f"{PKG_ORG}/index"
+    tag = f"v{abi_major}"
+    tokens = acquire_pull_tokens(repo)
+    manifest, _, used_token = fetch_manifest(repo, tag, tokens)
+    verify_manifest_abi(repo, tag, manifest, abi_major)
+    layer = manifest["layers"][0]  # type: ignore[index]
     digest = str(layer["digest"])
+    base = f"https://{REGISTRY}"
+    blob_req = urllib.request.Request(
+        f"{base}/v2/{repo}/blobs/{digest}",
+        headers={"Authorization": f"Bearer {used_token}"},
+    )
+    with urllib.request.urlopen(blob_req, timeout=120) as resp:
+        payload = resp.read()
+    if f"sha256:{sha256_hex(payload)}" != digest:
+        raise RuntimeError(f"Digest mismatch pulling {repo}:{tag}")
+    with tarfile.open(fileobj=io.BytesIO(payload), mode="r:gz") as tf:
+        member = next(m for m in tf.getmembers() if m.name.lstrip("./") == "index.json")
+        f = tf.extractfile(member)
+        assert f is not None
+        doc = json.loads(f.read().decode("utf-8"))
+    if int(doc.get("abi", 1)) != abi_major:
+        raise RuntimeError(
+            f"ABI mismatch: {repo}:{tag} index.json declares abi={doc.get('abi')!r}, expected {abi_major}"
+        )
+    return {str(p["name"]): p for p in doc.get("packages", [])}
+
+
+def fetch_pkg_blob(
+    pkg_name: str,
+    ref: str,
+    abi_major: int,
+    cache_dir: pathlib.Path,
+    *,
+    expected_layer_digest: str = "",
+) -> pathlib.Path:
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    repo = f"{PKG_ORG}/{pkg_name}"
+    base = f"https://{REGISTRY}"
+    tokens = acquire_pull_tokens(repo)
+    manifest, _, used_token = fetch_manifest(repo, ref, tokens)
+    verify_manifest_abi(repo, ref, manifest, abi_major)
+
+    layer = manifest["layers"][0]  # type: ignore[index]
+    digest = str(layer["digest"])
+    if expected_layer_digest and digest != expected_layer_digest:
+        raise RuntimeError(
+            f"Layer digest mismatch for {repo} ({ref}): expected {expected_layer_digest}, got {digest}"
+        )
     hex_digest = digest.split(":", 1)[1]
     cached_blob = cache_dir / f"{pkg_name}-{hex_digest[:16]}.tar.gz"
     if not cached_blob.is_file() or f"sha256:{sha256_hex(cached_blob.read_bytes())}" != digest:
-        print(f"Pulling {REGISTRY}/{repo}:{tag} ({digest[:19]}...)", flush=True)
+        sep = "@" if ref.startswith("sha256:") else ":"
+        print(f"Pulling {REGISTRY}/{repo}{sep}{ref} ({digest[:19]}...)", flush=True)
         blob_req = urllib.request.Request(
             f"{base}/v2/{repo}/blobs/{digest}",
             headers={"Authorization": f"Bearer {used_token}"},
@@ -149,7 +220,7 @@ def fetch_pkg_blob(pkg_name: str, tag: str, cache_dir: pathlib.Path) -> pathlib.
         with urllib.request.urlopen(blob_req, timeout=300) as resp:
             payload = resp.read()
         if f"sha256:{sha256_hex(payload)}" != digest:
-            raise RuntimeError(f"Digest mismatch pulling {repo}:{tag}")
+            raise RuntimeError(f"Digest mismatch pulling {repo} ({ref})")
         cached_blob.write_bytes(payload)
     return cached_blob
 
@@ -210,9 +281,30 @@ def add_symlink(tf: tarfile.TarFile, path: str, target: str) -> None:
     tf.addfile(ti)
 
 
-def build_rootfs_tar(cache_dir: pathlib.Path) -> bytes:
+def build_rootfs_tar(cache_dir: pathlib.Path, abi_major: int) -> bytes:
     base_pkgs = ("busybox", "musl", "ncurses", "zlib", "openssl", "bash", "curl", "wpkg")
-    blobs = {pkg: fetch_pkg_blob(pkg, "latest", cache_dir) for pkg in base_pkgs}
+    index = fetch_index(abi_major)
+    blobs: dict[str, pathlib.Path] = {}
+    for pkg in base_pkgs:
+        entry = index.get(pkg)
+        if not entry:
+            raise RuntimeError(f"Base package '{pkg}' not found in index:v{abi_major}")
+        if int(entry.get("abi", 1)) != abi_major:
+            raise RuntimeError(
+                f"ABI mismatch for base package '{pkg}': index entry has abi={entry.get('abi')!r}, expected {abi_major}"
+            )
+        ref = str(entry.get("manifest_digest", ""))
+        if not ref.startswith("sha256:"):
+            raise RuntimeError(
+                f"Base package '{pkg}' in index:v{abi_major} is missing a pinned sha256 manifest_digest"
+            )
+        blobs[pkg] = fetch_pkg_blob(
+            pkg,
+            ref,
+            abi_major,
+            cache_dir,
+            expected_layer_digest=str(entry.get("layer_digest", "")),
+        )
 
     bb_bytes = extract_member(blobs["busybox"], "bin/busybox")
     musl_libc_bytes = extract_member(blobs["musl"], "lib/libc.so")
@@ -303,15 +395,17 @@ def build_rootfs_tar(cache_dir: pathlib.Path) -> bytes:
         add_file(tf, "etc/ssl/certs/ca-certificates.crt", cacert_bytes, mode=0o644)
         add_symlink(tf, "etc/ssl/cert.pem", "/etc/ssl/certs/ca-certificates.crt")
 
+        add_file(tf, "etc/wasmos-abi", f"{abi_major}\n".encode("ascii"))
         add_file(
             tf,
             "etc/os-release",
             (
-                b'NAME="WasmOS Linux"\n'
-                b"ID=wasmos\n"
-                b'VERSION_ID="0.2.0"\n'
-                b'PRETTY_NAME="WasmOS 0.2.0 (wasm64-submilli-linux-musl)"\n'
-            ),
+                'NAME="WasmOS Linux"\n'
+                "ID=wasmos\n"
+                'VERSION_ID="0.2.0"\n'
+                f"WASMOS_ABI_MAJOR={abi_major}\n"
+                f'PRETTY_NAME="WasmOS 0.2.0 (wasm64-submilli-linux-musl, ABI v{abi_major})"\n'
+            ).encode("utf-8"),
         )
         add_file(tf, "etc/hostname", b"wasmos\n")
         add_file(tf, "etc/hosts", b"127.0.0.1\tlocalhost wasmos\n::1\t\tlocalhost\n")
@@ -417,13 +511,19 @@ def main() -> None:
         type=pathlib.Path,
         default=pathlib.Path("/tmp/wasmos-images-cache"),
     )
+    parser.add_argument(
+        "--abi",
+        type=int,
+        default=int(os.environ.get("WASMOS_ABI_MAJOR", "1")),
+        help="Target WasmOS ABI major version (pulls index:v<abi> and pins packages by digest)",
+    )
     args = parser.parse_args()
 
-    raw_tar = build_rootfs_tar(args.cache_dir)
+    raw_tar = build_rootfs_tar(args.cache_dir, args.abi)
     compressed = gzip.compress(raw_tar, compresslevel=6, mtime=1_700_000_000)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_bytes(compressed)
-    print(f"Built WasmOS base rootfs -> {args.out} ({len(compressed):,} bytes)", flush=True)
+    print(f"Built WasmOS ABI v{args.abi} base rootfs -> {args.out} ({len(compressed):,} bytes)", flush=True)
 
 
 if __name__ == "__main__":
