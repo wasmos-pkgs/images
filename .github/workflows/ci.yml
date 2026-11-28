@@ -61,9 +61,25 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.ORG }}/wasmos:latest
 
   build-wasmos-python:
-    name: Build ghcr.io/wasmos-pkgs/wasmos-python
+    name: Build ghcr.io/wasmos-pkgs/wasmos-python:${{ matrix.minor }}
     needs: [build-wasmos]
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - minor: "3.12"
+            python_pkg: "python3.12"
+            pip_pkg: "pip3.12"
+            is_latest: "false"
+          - minor: "3.13"
+            python_pkg: "python"
+            pip_pkg: "pip"
+            is_latest: "true"
+          - minor: "3.14"
+            python_pkg: "python3.14"
+            pip_pkg: "pip3.14"
+            is_latest: "false"
     steps:
       - uses: actions/checkout@v4
 
@@ -94,11 +110,12 @@ jobs:
           cp .wpkg-src/crates/wpkg/target/x86_64-unknown-linux-musl/release/wpkg /tmp/wpkg-host/wpkg
           chmod +x /tmp/wpkg-host/wpkg
 
-      - name: Resolve published Python package version for image tags
+      - name: Resolve published ${{ matrix.python_pkg }} version for image tags
         id: pyver
         env:
           GHCR_TOKEN: ${{ secrets.GHCR_READ_TOKEN || '' }}
           GHCR_USER: ${{ github.actor }}
+          PYTHON_PKG: ${{ matrix.python_pkg }}
         run: |
           PY_VER=$(python3 - <<'PY'
           import base64, io, json, os, tarfile, urllib.parse, urllib.request
@@ -121,16 +138,25 @@ jobs:
           with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as tf:
               member = next(m for m in tf.getmembers() if m.name.lstrip("./") == "index.json")
               data = json.loads(tf.extractfile(member).read().decode("utf-8"))
+          target = os.environ["PYTHON_PKG"]
           for pkg in data.get("packages", []):
-              if pkg.get("name") == "python":
+              if pkg.get("name") == target:
                   print(pkg["version"])
                   break
           PY
           )
-          PY_MINOR="${PY_VER%.*}"
+          if [[ -z "$PY_VER" ]]; then
+            echo "Failed to resolve version for ${{ matrix.python_pkg }}" >&2
+            exit 1
+          fi
+          TAGS="${{ env.REGISTRY }}/${{ env.ORG }}/wasmos-python:${{ matrix.minor }}"
+          TAGS="${TAGS},${{ env.REGISTRY }}/${{ env.ORG }}/wasmos-python:${PY_VER}"
+          if [[ "${{ matrix.is_latest }}" == "true" ]]; then
+            TAGS="${TAGS},${{ env.REGISTRY }}/${{ env.ORG }}/wasmos-python:latest"
+          fi
           echo "full=${PY_VER}" >> "$GITHUB_OUTPUT"
-          echo "minor=${PY_MINOR}" >> "$GITHUB_OUTPUT"
-          echo "Resolved Python tags: latest, ${PY_MINOR}, ${PY_VER}"
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+          echo "Resolved tags: ${TAGS}"
 
       - uses: docker/setup-buildx-action@v3
 
@@ -141,7 +167,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build & push linux/wasm64 ghcr.io/wasmos-pkgs/wasmos-python
+      - name: Build & push linux/wasm64 ghcr.io/wasmos-pkgs/wasmos-python:${{ matrix.minor }}
         uses: docker/build-push-action@v6
         with:
           context: images/wasmos-python
@@ -151,12 +177,12 @@ jobs:
             wpkg-host=/tmp/wpkg-host
           build-args: |
             BASE_IMAGE=${{ env.REGISTRY }}/${{ env.ORG }}/wasmos:latest
+            PYTHON_PKG=${{ matrix.python_pkg }}
+            PIP_PKG=${{ matrix.pip_pkg }}
+            PYTHON_MINOR=${{ matrix.minor }}
           secrets: |
             ghcr_token=${{ secrets.GHCR_READ_TOKEN || '' }}
           push: ${{ github.event_name != 'pull_request' }}
           provenance: false
           sbom: false
-          tags: |
-            ${{ env.REGISTRY }}/${{ env.ORG }}/wasmos-python:latest
-            ${{ env.REGISTRY }}/${{ env.ORG }}/wasmos-python:${{ steps.pyver.outputs.minor }}
-            ${{ env.REGISTRY }}/${{ env.ORG }}/wasmos-python:${{ steps.pyver.outputs.full }}
+          tags: ${{ steps.pyver.outputs.tags }}
