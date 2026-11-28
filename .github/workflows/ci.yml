@@ -43,6 +43,9 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Assemble WasmOS base rootfs.tar.gz from ghcr.io/wasmos-pkgs/*
+        env:
+          GHCR_TOKEN: ${{ secrets.GHCR_READ_TOKEN || secrets.GITHUB_TOKEN }}
+          GHCR_USER: ${{ github.actor }}
         run: python3 images/wasmos/build_rootfs.py --out images/wasmos/rootfs.tar.gz
 
       - name: Build & push linux/wasm64 ghcr.io/wasmos-pkgs/wasmos:latest
@@ -69,6 +72,8 @@ jobs:
           python-version: "3.13"
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
 
       - name: Clone submilli/wasmos for host wpkg binary
         run: git clone --depth 1 https://github.com/submilli/wasmos.git .wpkg-src
@@ -80,23 +85,30 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             .wpkg-src/crates/wpkg/target
-          key: wpkg-host-${{ hashFiles('.wpkg-src/crates/wpkg/Cargo.lock') }}
+          key: wpkg-host-musl-${{ hashFiles('.wpkg-src/crates/wpkg/Cargo.lock') }}
 
-      - name: Build host wpkg binary
+      - name: Build static host wpkg binary
         run: |
-          cargo build --release --manifest-path .wpkg-src/crates/wpkg/Cargo.toml
+          cargo build --release --target x86_64-unknown-linux-musl --manifest-path .wpkg-src/crates/wpkg/Cargo.toml
           mkdir -p /tmp/wpkg-host
-          cp .wpkg-src/crates/wpkg/target/release/wpkg /tmp/wpkg-host/wpkg
+          cp .wpkg-src/crates/wpkg/target/x86_64-unknown-linux-musl/release/wpkg /tmp/wpkg-host/wpkg
           chmod +x /tmp/wpkg-host/wpkg
 
       - name: Resolve published Python package version for image tags
         id: pyver
+        env:
+          GHCR_TOKEN: ${{ secrets.GHCR_READ_TOKEN || '' }}
+          GHCR_USER: ${{ github.actor }}
         run: |
           PY_VER=$(python3 - <<'PY'
-          import io, json, tarfile, urllib.parse, urllib.request
+          import base64, io, json, os, tarfile, urllib.parse, urllib.request
           base = "https://ghcr.io"
           q = urllib.parse.urlencode({"service": "ghcr.io", "scope": "repository:wasmos-pkgs/index:pull"})
-          tok = json.loads(urllib.request.urlopen(f"{base}/token?{q}").read())["token"]
+          req = urllib.request.Request(f"{base}/token?{q}")
+          if os.environ.get("GHCR_TOKEN"):
+              b = base64.b64encode(f"{os.environ['GHCR_USER']}:{os.environ['GHCR_TOKEN']}".encode()).decode()
+              req.add_header("Authorization", f"Basic {b}")
+          tok = json.loads(urllib.request.urlopen(req).read())["token"]
           m = json.loads(urllib.request.urlopen(urllib.request.Request(
               f"{base}/v2/wasmos-pkgs/index/manifests/latest",
               headers={"Authorization": f"Bearer {tok}", "Accept": "application/vnd.oci.image.manifest.v1+json"},
@@ -139,6 +151,8 @@ jobs:
             wpkg-host=/tmp/wpkg-host
           build-args: |
             BASE_IMAGE=${{ env.REGISTRY }}/${{ env.ORG }}/wasmos:latest
+          secrets: |
+            ghcr_token=${{ secrets.GHCR_READ_TOKEN || '' }}
           push: ${{ github.event_name != 'pull_request' }}
           provenance: false
           sbom: false

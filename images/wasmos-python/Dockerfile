@@ -6,13 +6,13 @@ FROM --platform=linux/wasm64 ${BASE_IMAGE} AS base
 
 # Install delta packages (`bzip2`, `xz`, `sqlite`, `python`, `pip`) on the build host
 # using `wpkg --root` seeded with the base image's `/usr/share/wasmos-pkg` metadata.
-FROM --platform=$BUILDPLATFORM ubuntu:24.04 AS stage
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates \
-    && rm -rf /var/lib/apt/lists/*
+FROM --platform=$BUILDPLATFORM alpine:3.21 AS stage
+RUN apk add --no-cache ca-certificates
 COPY --from=wpkg-host /wpkg /usr/local/bin/wpkg
 COPY --from=base /usr/share/wasmos-pkg /rootfs/usr/share/wasmos-pkg
-RUN mkdir -p /rootfs/var/lib/wpkg \
+RUN --mount=type=secret,id=ghcr_token,required=false \
+    mkdir -p /rootfs/var/lib/wpkg \
+    && if [ -s /run/secrets/ghcr_token ]; then export GHCR_TOKEN="$(cat /run/secrets/ghcr_token)"; fi \
     && wpkg --root /rootfs install python pip \
     && rm -rf /rootfs/usr/include /rootfs/usr/share/man /rootfs/usr/share/doc /rootfs/usr/share/info \
     && find /rootfs/usr/lib -name '*.a' -delete \

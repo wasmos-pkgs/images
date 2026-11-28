@@ -100,17 +100,20 @@ def fetch_pkg_blob(pkg_name: str, tag: str, cache_dir: pathlib.Path) -> pathlib.
     repo = f"{PKG_ORG}/{pkg_name}"
     base = f"https://{REGISTRY}"
 
-    # Try authenticated first, then anonymous (in case GITHUB_TOKEN is scoped to another repo while pkg is public)
+    # Try authenticated first (if GHCR_TOKEN/GITHUB_TOKEN is set), then anonymous public pull.
     tokens: list[str] = []
     try:
         tokens.append(ghcr_bearer_token(repo))
     except Exception:
         pass
-    anon_q = urllib.parse.urlencode({"service": REGISTRY, "scope": f"repository:{repo}:pull"})
-    with urllib.request.urlopen(f"{base}/token?{anon_q}", timeout=60) as resp:
-        anon_tok = json.loads(resp.read().decode("utf-8")).get("token", "")
-    if anon_tok and anon_tok not in tokens:
-        tokens.append(anon_tok)
+    try:
+        anon_q = urllib.parse.urlencode({"service": REGISTRY, "scope": f"repository:{repo}:pull"})
+        with urllib.request.urlopen(f"{base}/token?{anon_q}", timeout=60) as resp:
+            anon_tok = json.loads(resp.read().decode("utf-8")).get("token", "")
+        if anon_tok and anon_tok not in tokens:
+            tokens.append(anon_tok)
+    except Exception:
+        pass
 
     manifest = None
     used_token = ""
