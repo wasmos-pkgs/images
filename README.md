@@ -9,16 +9,18 @@ Official `linux/wasm64` OCI container images for [WasmOS](https://github.com/sub
 | Image | Tags | Contents |
 |---|---|---|
 | `ghcr.io/wasmos-pkgs/wasmos` | `latest` | Base `linux/wasm64` OS: `musl`, `busybox`, `bash`, `curl`, `openssl`, `wpkg`, Mozilla CA bundle |
-| `ghcr.io/wasmos-pkgs/wasmos-python` | `latest`, `3.13`, `3.13.2` | `wasmos:latest` + CPython 3.13 + `pip` + `/etc/pip.conf` (`wasmos-pkgs.github.io/wheels/simple/`) |
+| `ghcr.io/wasmos-pkgs/wasmos-python` | `latest`, `3.14`, `3.14.10`, `3.13`, `3.13.2`, `3.12`, `3.12.16` | `wasmos:latest` + CPython (`3.12` / `3.13` / `3.14`) + `pip` + `/etc/pip.conf` (`wasmos-pkgs.github.io/wheels/simple/`) |
 
 ## Quick Start
 
 ```bash
-# Base OS shell (with wpkg to install additional packages at runtime)
+# Base OS shell (with wpkg to install git, jq, ripgrep, fd, cargo, etc.)
 wasmos run -it --rm ghcr.io/wasmos-pkgs/wasmos:latest
 
-# Python 3.13 + pip (with automatic linux_wasm64 native wheels)
+# Python 3.13 (latest), 3.14, or 3.12 + pip (with automatic linux_wasm64 native wheels)
 wasmos run -it --rm ghcr.io/wasmos-pkgs/wasmos-python:latest /bin/bash
+wasmos run -it --rm ghcr.io/wasmos-pkgs/wasmos-python:3.14 /bin/bash
+wasmos run -it --rm ghcr.io/wasmos-pkgs/wasmos-python:3.12 /bin/bash
 ```
 
 ## Architecture
