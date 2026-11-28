@@ -1,0 +1,5 @@
+images/*/rootfs.tar.gz
+.wpkg-src/
+__pycache__/
+*.pyc
+.DS_Store
