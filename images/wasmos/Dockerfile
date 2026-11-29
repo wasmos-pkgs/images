@@ -1,9 +1,9 @@
 # syntax=docker/dockerfile:1
 
-ARG ABI_MAJOR=1
+ARG ABI_MAJOR=2
 
 FROM scratch
-ARG ABI_MAJOR=1
+ARG ABI_MAJOR=2
 ADD rootfs.tar.gz /
 ENV PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" \
     HOME="/root" \

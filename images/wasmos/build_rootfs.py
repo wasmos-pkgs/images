@@ -514,7 +514,7 @@ def main() -> None:
     parser.add_argument(
         "--abi",
         type=int,
-        default=int(os.environ.get("WASMOS_ABI_MAJOR", "1")),
+        default=int(os.environ.get("WASMOS_ABI_MAJOR", "2")),
         help="Target WasmOS ABI major version (pulls index:v<abi> and pins packages by digest)",
     )
     args = parser.parse_args()

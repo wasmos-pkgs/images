@@ -11,7 +11,7 @@ on:
       abi_major:
         description: "WasmOS ABI major version (e.g. '1' or '2')"
         type: string
-        default: "1"
+        default: "2"
   repository_dispatch:
     types: [packages-updated]
 
@@ -26,7 +26,7 @@ concurrency:
 env:
   REGISTRY: ghcr.io
   ORG: wasmos-pkgs
-  ABI_MAJOR: ${{ github.event.inputs.abi_major || github.event.client_payload.abi_major || '1' }}
+  ABI_MAJOR: ${{ github.event.inputs.abi_major || github.event.client_payload.abi_major || '2' }}
 
 jobs:
   build-wasmos:
