@@ -30,7 +30,7 @@ env:
 
 jobs:
   build-wasmos:
-    name: Build ghcr.io/wasmos-pkgs/wasmos:v${{ env.ABI_MAJOR }}
+    name: Build ghcr.io/wasmos-pkgs/wasmos
     runs-on: ubuntu-latest
     outputs:
       digest: ${{ steps.build.outputs.digest }}
@@ -72,7 +72,7 @@ jobs:
             ${{ env.REGISTRY }}/${{ env.ORG }}/wasmos:v${{ env.ABI_MAJOR }}
 
   build-wasmos-python:
-    name: Build ghcr.io/wasmos-pkgs/wasmos-python:v${{ env.ABI_MAJOR }}-${{ matrix.minor }}
+    name: Build ghcr.io/wasmos-pkgs/wasmos-python (${{ matrix.minor }})
     needs: [build-wasmos]
     runs-on: ubuntu-latest
     strategy:
