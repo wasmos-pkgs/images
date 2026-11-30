@@ -37,17 +37,17 @@ SBIN_APPLETS = [
 ]
 
 USR_BIN_APPLETS = [
-    "[", "[[", "awk", "basename", "bunzip2", "bzcat", "bzip2", "cksum", "clear",
-    "cmp", "comm", "cut", "diff", "dirname", "dos2unix", "du", "expand", "expr",
-    "factor", "find", "fold", "free", "head", "hexdump", "id", "install", "join",
-    "killall", "less", "md5sum", "mkfifo", "nc", "nl", "nohup", "nproc",
-    "nslookup", "od", "paste", "patch", "pgrep", "pkill", "printf", "pstree",
-    "pwdx", "readlink", "realpath", "reset", "seq", "sha1sum", "sha256sum",
-    "sha512sum", "shred", "shuf", "sort", "split", "strings", "tac", "tail",
-    "tee", "telnet", "test", "time", "timeout", "tr", "truncate", "tty",
-    "unexpand", "uniq", "unlink", "unxz", "unzip", "uptime", "uudecode",
-    "uuencode", "wc", "wget", "which", "whoami", "whois", "xargs", "xxd", "xz",
-    "yes",
+    "[", "[[", "arch", "awk", "basename", "bunzip2", "bzcat", "bzip2", "chroot",
+    "cksum", "clear", "cmp", "comm", "cpio", "cut", "diff", "dirname", "dos2unix",
+    "du", "env", "expand", "expr", "factor", "find", "flock", "fold", "free",
+    "getopt", "head", "hexdump", "id", "install", "join", "killall", "less",
+    "link", "md5sum", "mkfifo", "nc", "nl", "nohup", "nproc", "nslookup", "od",
+    "paste", "patch", "pgrep", "pkill", "printf", "pstree", "pwdx", "readlink",
+    "realpath", "reset", "seq", "setsid", "sha1sum", "sha256sum", "sha512sum",
+    "shred", "shuf", "sort", "split", "strings", "tac", "tail", "tee", "telnet",
+    "test", "time", "timeout", "top", "tr", "truncate", "tty", "unexpand", "uniq",
+    "unlink", "unxz", "unzip", "uptime", "uudecode", "uuencode", "wc", "wget",
+    "which", "whoami", "whois", "xargs", "xxd", "xz", "yes",
 ]
 
 USR_SBIN_APPLETS = [
