@@ -11,6 +11,7 @@ Official `linux/wasm64` OCI container images for [WasmOS](https://github.com/sub
 | `ghcr.io/wasmos-pkgs/wasmos` | `latest` | Base `linux/wasm64` OS: `musl`, `busybox`, `bash`, `curl`, `openssl`, `wpkg`, Mozilla CA bundle |
 | `ghcr.io/wasmos-pkgs/wasmos-python` | `latest`, `3.14`, `3.14.10`, `3.13`, `3.13.2`, `3.12`, `3.12.16` | `wasmos:latest` + CPython (`3.12` / `3.13` / `3.14`) + `pip` + `/etc/pip.conf` (`wasmos-pkgs.github.io/wheels/simple/`) |
 | `ghcr.io/wasmos-pkgs/wasmos-node` | `v2-26`, `v2-26.14.0` | `wasmos:v2` + Node.js 26 + `npm` + `python`, `make` and `clang`, so `npm install` builds native addons with node-gyp against `/usr/include/node` |
+| `ghcr.io/wasmos-pkgs/wasmos-java` | `v2-lts-jre`, `v2-lts-jdk`, `v2-25-jre`, `v2-25-jdk`, `v2-jre`, `v2-jdk`, `v2-27-jre`, `v2-27-jdk` | `wasmos:v2` + OpenJDK 25 (LTS) or OpenJDK 27 (latest) headless JRE / JDK (`wasm64` HotSpot Server VM emitting RV64GC code onto WasmOS's Cranelift tier) |
 | `ghcr.io/wasmos-pkgs/wasmos-openclaw` | `v2`, `v2-2026.12.4` | `wasmos-node:v2-26` + [OpenClaw](https://github.com/openclaw/openclaw) from npm in `/opt/openclaw`, with the native addons [wasmos-pkgs/node-addons](https://github.com/wasmos-pkgs/node-addons) builds for it; `openclaw` is on `PATH` and the default command is `openclaw gateway` |
 
 ## Quick Start
@@ -27,6 +28,12 @@ wasmos run -it --rm ghcr.io/wasmos-pkgs/wasmos-python:3.12 /bin/bash
 # Node.js 26 + npm; native addons build in the container (node-gyp, clang)
 wasmos run -it --rm ghcr.io/wasmos-pkgs/wasmos-node:v2-26 /bin/bash
 
+# OpenJDK 25 LTS or OpenJDK 27 (JRE and JDK)
+wasmos run --rm -m 4g ghcr.io/wasmos-pkgs/wasmos-java:v2-lts-jre java -version
+wasmos run -it --rm -m 4g ghcr.io/wasmos-pkgs/wasmos-java:v2-lts-jdk /bin/bash
+wasmos run --rm -m 4g ghcr.io/wasmos-pkgs/wasmos-java:v2-jre java -version
+wasmos run -it --rm -m 4g ghcr.io/wasmos-pkgs/wasmos-java:v2-jdk /bin/bash
+
 # OpenClaw: several node processes, so give it memory; --init reaps them as Docker's does.
 # The gateway takes about three minutes to start (the first run also compiles node).
 wasmos run --rm --init -m 4g ghcr.io/wasmos-pkgs/wasmos-openclaw:v2 openclaw --version
@@ -39,4 +46,5 @@ wasmos run --rm --init -m 4g -p 18789:18789 ghcr.io/wasmos-pkgs/wasmos-openclaw:
 - **`images/wasmos/`** — Assembles the base rootfs tarball directly from `ghcr.io/wasmos-pkgs/*` OCI packages (`build_rootfs.py`) and packs it `FROM scratch` as a `linux/wasm64` OCI image (`Dockerfile`).
 - **`images/wasmos-python/Dockerfile`** — Standard multi-stage Docker build: runs host `wpkg --root /rootfs install python pip` on `$BUILDPLATFORM` (seeded with base image `/usr/share/wasmos-pkg/*.json` so only the delta packages are installed), then copies `/rootfs` onto `FROM --platform=linux/wasm64 ghcr.io/wasmos-pkgs/wasmos:latest`.
 - **`images/wasmos-node/Dockerfile`** — The same delta build with `wpkg --root /rootfs install nodejs npm python make clang`. It keeps `/usr/include` and the static libraries: an addon compiles against `/usr/include/node` and links `libc++.a`.
+- **`images/wasmos-java/Dockerfile`** — Multi-stage delta build installing `openjdk25-jre`, `openjdk25-jdk`, `openjdk27-jre`, or `openjdk27-jdk` via `wpkg --root /rootfs install` onto `wasmos:v2`, setting `JAVA_HOME=/usr/lib/jvm/openjdk-<major>` and preserving JNI headers (`include/jni.h`) and `jmods` in `-jdk` images.
 - **`images/wasmos-openclaw/Dockerfile`** — `npm install` of the published `openclaw` on the build host with `--os=linux --cpu=riscv64 --libc=musl` (the platform Node reports inside WasmOS) and `--ignore-scripts`, plus proc-safe and fs-safe from node-addons as optional dependencies, with node-addons' loader patches applied; copied onto `wasmos-node`. The version is `ARG OPENCLAW_VERSION`.
