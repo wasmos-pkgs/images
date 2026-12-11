@@ -472,3 +472,96 @@ jobs:
           provenance: false
           sbom: false
           tags: ${{ steps.rustver.outputs.tags }}
+
+  build-wasmos-postgres:
+    name: Build ghcr.io/wasmos-pkgs/wasmos-postgres (${{ matrix.major }})
+    needs: [build-wasmos]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - major: "19"
+            postgres_pkg: "postgresql19"
+            is_latest: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-linux-musl
+
+      - name: Clone submilli/wasmos for host wpkg binary
+        run: git clone --depth 1 https://github.com/submilli/wasmos.git .wpkg-src
+
+      - name: Cache host wpkg build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .wpkg-src/crates/wpkg/target
+          key: wpkg-host-musl-${{ hashFiles('.wpkg-src/crates/wpkg/Cargo.lock') }}
+
+      - name: Build static host wpkg binary
+        run: |
+          cargo build --release --target x86_64-unknown-linux-musl --manifest-path .wpkg-src/crates/wpkg/Cargo.toml
+          mkdir -p /tmp/wpkg-host
+          cp .wpkg-src/crates/wpkg/target/x86_64-unknown-linux-musl/release/wpkg /tmp/wpkg-host/wpkg
+          chmod +x /tmp/wpkg-host/wpkg
+
+      - name: Resolve published ${{ matrix.postgres_pkg }} version from index:v${{ env.ABI_MAJOR }}
+        id: pgver
+        env:
+          GHCR_TOKEN: ${{ secrets.GHCR_READ_TOKEN || '' }}
+          GHCR_USER: ${{ github.actor }}
+          POSTGRES_PKG: ${{ matrix.postgres_pkg }}
+          IS_LATEST: ${{ matrix.is_latest }}
+        run: |
+          PG_VER=$(python3 images/pkg_version.py "${POSTGRES_PKG}")
+          if [[ -z "$PG_VER" ]]; then
+            echo "Failed to resolve version for ${{ matrix.postgres_pkg }}" >&2
+            exit 1
+          fi
+          REPO="${{ env.REGISTRY }}/${{ env.ORG }}/wasmos-postgres"
+          TAGS="${REPO}:v${{ env.ABI_MAJOR }}-${{ matrix.major }}"
+          TAGS="${TAGS},${REPO}:v${{ env.ABI_MAJOR }}-${PG_VER}"
+          if [[ "${IS_LATEST}" == "true" ]]; then
+            TAGS="${TAGS},${REPO}:v${{ env.ABI_MAJOR }}"
+          fi
+          echo "full=${PG_VER}" >> "$GITHUB_OUTPUT"
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+          echo "Resolved tags: ${TAGS}"
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build & push linux/wasm64 ghcr.io/wasmos-pkgs/wasmos-postgres:v${{ env.ABI_MAJOR }}-${{ matrix.major }}
+        uses: docker/build-push-action@v6
+        with:
+          context: images/wasmos-postgres
+          file: images/wasmos-postgres/Dockerfile
+          platforms: linux/wasm64
+          build-contexts: |
+            wpkg-host=/tmp/wpkg-host
+          build-args: |
+            ABI_MAJOR=${{ env.ABI_MAJOR }}
+            BASE_IMAGE=${{ needs.build-wasmos.outputs.digest != '' && format('{0}/{1}/wasmos@{2}', env.REGISTRY, env.ORG, needs.build-wasmos.outputs.digest) || format('{0}/{1}/wasmos:v{2}', env.REGISTRY, env.ORG, env.ABI_MAJOR) }}
+            POSTGRES_PKG=${{ matrix.postgres_pkg }}
+            PG_MAJOR=${{ matrix.major }}
+          secrets: |
+            ghcr_token=${{ secrets.GHCR_READ_TOKEN || '' }}
+          push: ${{ github.event_name != 'pull_request' }}
+          provenance: false
+          sbom: false
+          tags: ${{ steps.pgver.outputs.tags }}
