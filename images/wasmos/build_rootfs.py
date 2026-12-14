@@ -282,7 +282,9 @@ def add_symlink(tf: tarfile.TarFile, path: str, target: str) -> None:
 
 
 def build_rootfs_tar(cache_dir: pathlib.Path, abi_major: int) -> bytes:
-    base_pkgs = ("busybox", "musl", "ncurses", "zlib", "openssl", "bash", "curl", "wpkg")
+    base_pkgs: tuple[str, ...] = ("busybox", "musl", "ncurses", "zlib", "openssl", "bash", "curl", "wpkg")
+    if abi_major >= 2:
+        base_pkgs = (*base_pkgs, "musl-aarch64")
     index = fetch_index(abi_major)
     blobs: dict[str, pathlib.Path] = {}
     for pkg in base_pkgs:
@@ -308,6 +310,11 @@ def build_rootfs_tar(cache_dir: pathlib.Path, abi_major: int) -> bytes:
 
     bb_bytes = extract_member(blobs["busybox"], "bin/busybox")
     musl_libc_bytes = extract_member(blobs["musl"], "lib/libc.so")
+    musl_aarch64_ld_bytes = (
+        extract_member(blobs["musl-aarch64"], "lib/ld-musl-aarch64.so.1")
+        if "musl-aarch64" in blobs
+        else None
+    )
     ncurses_so_bytes = extract_member(blobs["ncurses"], "usr/lib/libncursesw.so.6.5")
     zlib_so_bytes = extract_member(blobs["zlib"], "usr/lib/libz.so.1.3.1")
     libcrypto_so_bytes = extract_member(blobs["openssl"], "usr/lib/libcrypto.so.3")
@@ -352,6 +359,9 @@ def build_rootfs_tar(cache_dir: pathlib.Path, abi_major: int) -> bytes:
         add_file(tf, "lib/libc.so", musl_libc_bytes, mode=0o755)
         add_symlink(tf, "lib/ld-musl-wasm64.so.1", "libc.so")
         add_symlink(tf, "usr/lib/libc.so", "/lib/libc.so")
+        if musl_aarch64_ld_bytes is not None:
+            add_file(tf, "lib/ld-musl-aarch64.so.1", musl_aarch64_ld_bytes, mode=0o755)
+            add_symlink(tf, "lib/libc.musl-aarch64.so.1", "ld-musl-aarch64.so.1")
 
         add_file(tf, "usr/lib/libncursesw.so.6.5", ncurses_so_bytes, mode=0o755)
         add_symlink(tf, "usr/lib/libncursesw.so.6", "libncursesw.so.6.5")

@@ -8,7 +8,7 @@ Official `linux/wasm64` OCI container images for [WasmOS](https://github.com/sub
 
 | Image | Tags | Contents |
 |---|---|---|
-| `ghcr.io/wasmos-pkgs/wasmos` | `latest` | Base `linux/wasm64` OS: `musl`, `busybox`, `bash`, `curl`, `openssl`, `wpkg`, Mozilla CA bundle |
+| `ghcr.io/wasmos-pkgs/wasmos` | `latest` | Base `linux/wasm64` OS: `musl`, `musl-aarch64`, `busybox`, `bash`, `curl`, `openssl`, `wpkg`, Mozilla CA bundle |
 | `ghcr.io/wasmos-pkgs/wasmos-python` | `latest`, `3.14`, `3.14.10`, `3.13`, `3.13.2`, `3.12`, `3.12.16` | `wasmos:latest` + CPython (`3.12` / `3.13` / `3.14`) + `pip` + `/etc/pip.conf` (`wasmos-pkgs.github.io/wheels/simple/`) |
 | `ghcr.io/wasmos-pkgs/wasmos-node` | `v2-26`, `v2-26.14.0` | `wasmos:v2` + Node.js 26 + `npm` + `python`, `make` and `clang`, so `npm install` builds native addons with node-gyp against `/usr/include/node` |
 | `ghcr.io/wasmos-pkgs/wasmos-java` | `v2-lts-jre`, `v2-lts-jdk`, `v2-25-jre`, `v2-25-jdk`, `v2-jre`, `v2-jdk`, `v2-27-jre`, `v2-27-jdk` | `wasmos:v2` + OpenJDK 25 (LTS) or OpenJDK 27 (latest) headless JRE / JDK (`wasm64` HotSpot Server VM emitting RV64GC code onto WasmOS's Cranelift tier) |
