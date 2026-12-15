@@ -3,54 +3,50 @@
 ARG ABI_MAJOR=2
 ARG BASE_IMAGE=ghcr.io/wasmos-pkgs/wasmos-node:v2-26
 ARG OPENCLAW_VERSION=2026.12.4
-# The node-addons commit whose JS loader patches are applied.
-ARG NODE_ADDONS_REF=bf1174538930273944c7d0736533d43a72bc401e
 
 FROM --platform=linux/wasm64 ${BASE_IMAGE} AS base
 
 # Install the published openclaw from npm on the build host, for the platform Node.js reports
-# inside WasmOS (linux, riscv64, musl), into /opt/openclaw:
+# inside WasmOS (linux, arm64, musl), into /opt/openclaw:
 #
-# - npm picks each dependency's linux-riscv64-musl build where upstream has one (esbuild's, a
-#   static RISC-V executable that WasmOS translates). proc-safe and fs-safe have none, so
-#   wasmos-pkgs/node-addons builds them, and they are optional dependencies of /opt/openclaw,
-#   hoisted where the loaders resolve them. Their loaders only pick x64 and arm64 packages
-#   until node-addons' patches/js are applied.
+# - npm picks each dependency's linux-arm64-musl build where upstream has one (esbuild's, a
+#   static AArch64 executable that WasmOS translates). proc-safe and fs-safe ship native
+#   linux-arm64-musl .node binaries upstream, so we override them with the wasm64 side-module
+#   builds from wasmos-pkgs/node-addons. Their loaders already select arm64 natively, so no JS
+#   loader patches are needed.
 # - Install scripts do not run: they would run on the build host. openclaw's postinstall prunes
 #   dist files an upgrade left behind and restores fs-safe's prebuilt addon for the host's
 #   architecture; on a fresh install for another platform the one step that matters is the
 #   last, removing the `.openclaw-lifecycle-pending` marker, without which openclaw refuses
 #   to start.
-# - The rest have no riscv64 build and openclaw runs without them, loading them only for the
-#   features that need them: @lydell/node-pty, @resvg/resvg-js, sqlite-vec, @trycua/cua-driver.
 FROM --platform=$BUILDPLATFORM node:24-alpine AS stage
 ARG OPENCLAW_VERSION
-ARG NODE_ADDONS_REF
-RUN apk add --no-cache patch
 WORKDIR /rootfs/opt/openclaw
 RUN ADDONS=https://github.com/wasmos-pkgs/node-addons/releases/download/addons-v2 \
     && PROC_SAFE=$(npm view "openclaw@${OPENCLAW_VERSION}" 'dependencies.@openclaw/proc-safe') \
     && FS_SAFE=$(npm view "openclaw@${OPENCLAW_VERSION}" 'dependencies.@openclaw/fs-safe') \
+    && PROC_TGZ="${ADDONS}/openclaw-proc-safe-linux-arm64-musl-${PROC_SAFE}.tgz" \
+    && FS_TGZ="${ADDONS}/openclaw-fs-safe-linux-arm64-musl-${FS_SAFE}.tgz" \
     && printf '%s\n' \
       '{' \
       '  "name": "openclaw-wasmos",' \
       '  "private": true,' \
       "  \"dependencies\": { \"openclaw\": \"${OPENCLAW_VERSION}\" }," \
       '  "optionalDependencies": {' \
-      "    \"@openclaw/proc-safe-linux-riscv64-musl\": \"${ADDONS}/openclaw-proc-safe-linux-riscv64-musl-${PROC_SAFE}.tgz\"," \
-      "    \"@openclaw/fs-safe-linux-riscv64-musl\": \"${ADDONS}/openclaw-fs-safe-linux-riscv64-musl-${FS_SAFE}.tgz\"" \
+      "    \"@openclaw/proc-safe-linux-arm64-musl\": \"${PROC_TGZ}\"," \
+      "    \"@openclaw/fs-safe-linux-arm64-musl\": \"${FS_TGZ}\"" \
+      '  },' \
+      '  "overrides": {' \
+      "    \"@openclaw/proc-safe-linux-arm64-musl\": \"${PROC_TGZ}\"," \
+      "    \"@openclaw/fs-safe-linux-arm64-musl\": \"${FS_TGZ}\"" \
       '  }' \
       '}' > package.json \
     && npm install --ignore-scripts --omit=dev --no-audit --no-fund \
-      --os=linux --cpu=riscv64 --libc=musl \
-    && test -f node_modules/@openclaw/proc-safe-linux-riscv64-musl/package.json \
-    && test -f node_modules/@openclaw/fs-safe-linux-riscv64-musl/package.json \
-    && test -x node_modules/@esbuild/linux-riscv64/bin/esbuild \
-    && PATCHES="https://raw.githubusercontent.com/wasmos-pkgs/node-addons/${NODE_ADDONS_REF}/patches/js" \
-    && wget -qO /tmp/proc-safe.patch "${PATCHES}/@openclaw__proc-safe@0.6.0.patch" \
-    && wget -qO /tmp/fs-safe.patch "${PATCHES}/@openclaw__fs-safe.patch" \
-    && patch -d node_modules/@openclaw/proc-safe -p1 -i /tmp/proc-safe.patch \
-    && patch -d node_modules/@openclaw/fs-safe -p1 -i /tmp/fs-safe.patch \
+      --os=linux --cpu=arm64 --libc=musl \
+    && test -f node_modules/@openclaw/proc-safe-linux-arm64-musl/package.json \
+    && test -f node_modules/@openclaw/fs-safe-linux-arm64-musl/package.json \
+    && node -e 'const fs = require("fs"); for (const p of ["node_modules/@openclaw/proc-safe-linux-arm64-musl/proc-safe-native.node", "node_modules/@openclaw/fs-safe-linux-arm64-musl/fs-safe-native.node"]) { const b = fs.readFileSync(p); if (b.subarray(0, 4).toString("hex") !== "0061736d") throw new Error(p + " is not a wasm64 side module"); }' \
+    && test -x node_modules/@esbuild/linux-arm64/bin/esbuild \
     && rm -f node_modules/openclaw/.openclaw-lifecycle-pending \
     && npm cache clean --force \
     && mkdir -p /rootfs/usr/local/bin \
