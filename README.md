@@ -14,6 +14,7 @@ Official `linux/wasm64` OCI container images for [WasmOS](https://github.com/sub
 | `ghcr.io/wasmos-pkgs/wasmos-java` | `v2-lts-jre`, `v2-lts-jdk`, `v2-25-jre`, `v2-25-jdk`, `v2-jre`, `v2-jdk`, `v2-27-jre`, `v2-27-jdk` | `wasmos:v2` + OpenJDK 25 (LTS) or OpenJDK 27 (latest) headless JRE / JDK (`wasm64` HotSpot Server VM emitting RV64GC code onto WasmOS's Cranelift tier) |
 | `ghcr.io/wasmos-pkgs/wasmos-postgres` | `v2`, `v2-19`, `v2-19.0` | `wasmos:v2` + PostgreSQL 19 server, client tools (`psql`, `initdb`, `pg_ctl`, `pg_dump`, `pg_restore`), contrib extensions, `libpq`, and Docker-compatible `docker-entrypoint.sh` |
 | `ghcr.io/wasmos-pkgs/wasmos-openclaw` | `v2`, `v2-2026.12.4` | `wasmos-node:v2-26` + [OpenClaw](https://github.com/openclaw/openclaw) from npm in `/opt/openclaw`, with the native addons [wasmos-pkgs/node-addons](https://github.com/wasmos-pkgs/node-addons) builds for it; `openclaw` is on `PATH` and the default command is `openclaw gateway` |
+| `ghcr.io/wasmos-pkgs/wasmos-zig` | `v2`, `v2-0.16`, `v2-0.16.0` | `wasmos:v2` + self-hosted Zig 0.16.0 (`zig`, `zig cc`/`zig c++`, stdlib, musl/libc++/libunwind, `wasmos-postlink`, `pkgconf`, `git`) |
 
 ## Quick Start
 
@@ -45,6 +46,10 @@ wasmos run --rm ghcr.io/wasmos-pkgs/wasmos-postgres:v2-19 psql --version
 wasmos run --rm --init -m 4g ghcr.io/wasmos-pkgs/wasmos-openclaw:v2 openclaw --version
 wasmos run --rm --init -m 4g -p 18789:18789 ghcr.io/wasmos-pkgs/wasmos-openclaw:v2 \
   openclaw gateway --allow-unconfigured --bind lan --auth token --token "$OPENCLAW_GATEWAY_TOKEN"
+
+# Self-hosted Zig 0.16.0 (zig, zig build, zig test, zig cc, zig c++)
+wasmos run --rm -m 2g ghcr.io/wasmos-pkgs/wasmos-zig:v2 zig version
+wasmos run -it --rm -m 3g ghcr.io/wasmos-pkgs/wasmos-zig:v2 /bin/bash
 ```
 
 ## Architecture
@@ -55,3 +60,4 @@ wasmos run --rm --init -m 4g -p 18789:18789 ghcr.io/wasmos-pkgs/wasmos-openclaw:
 - **`images/wasmos-java/Dockerfile`** — Multi-stage delta build installing `openjdk25-jre`, `openjdk25-jdk`, `openjdk27-jre`, or `openjdk27-jdk` via `wpkg --root /rootfs install` onto `wasmos:v2`, setting `JAVA_HOME=/usr/lib/jvm/openjdk-<major>` and preserving JNI headers (`include/jni.h`) and `jmods` in `-jdk` images.
 - **`images/wasmos-postgres/Dockerfile`** — Multi-stage delta build installing `postgresql<major>` (e.g. `postgresql19`) via `wpkg --root /rootfs install` onto `wasmos:v2`, adding `/usr/lib/postgresql/<major>/bin` to `PATH`, setting `PGDATA=/var/lib/postgresql/data`, and providing a Docker-compatible `docker-entrypoint.sh` supporting `POSTGRES_PASSWORD`, `POSTGRES_USER`, `POSTGRES_DB`, `POSTGRES_HOST_AUTH_METHOD`, `POSTGRES_INITDB_ARGS`, `*_FILE` secrets, and `/docker-entrypoint-initdb.d/*`.
 - **`images/wasmos-openclaw/Dockerfile`** — `npm install` of the published `openclaw` on the build host with `--os=linux --cpu=riscv64 --libc=musl` (the platform Node reports inside WasmOS) and `--ignore-scripts`, plus proc-safe and fs-safe from node-addons as optional dependencies, with node-addons' loader patches applied; copied onto `wasmos-node`. The version is `ARG OPENCLAW_VERSION`.
+- **`images/wasmos-zig/Dockerfile`** — Multi-stage delta build installing self-hosted `zig` (plus `postlink`, `pkgconf`, `git`) via `wpkg --root /rootfs install` onto `wasmos:v2`.
